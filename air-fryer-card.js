@@ -1,6 +1,6 @@
 /*! Air Fryer Card — compact glass card for an air fryer in Home Assistant · MIT · github.com/stathisktm/air-fryer-card */
 
-const AF_VERSION = "2.3.0";
+const AF_VERSION = "2.4.0";
 
 const AF_DEFAULTS = {
   title: "Φριτέζα Αέρος",
@@ -188,6 +188,14 @@ class AirFryerCard extends HTMLElement {
           transition: background .18s ease, color .18s ease, transform .12s ease, border-color .18s ease;
         }
         .power-btn ha-icon { --mdc-icon-size: 17px; color: inherit; }
+        /* hold_toggle (optional): power only by holding — the button fills; a plain tap shows a hint */
+        ha-card { position: relative; }
+        .power-btn { position: relative; overflow: hidden; }
+        .power-btn::after { content: ""; position: absolute; inset: 0; background: rgba(255,255,255,.45); transform: scaleY(0); transform-origin: bottom; pointer-events: none; }
+        .power-btn.charging { transform: scale(.9); }
+        .power-btn.charging::after { transform: scaleY(1); transition: transform var(--hms, 900ms) linear; }
+        .hthint { position: absolute; right: 8px; top: 42px; z-index: 9; pointer-events: none; padding: 3px 10px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; white-space: nowrap; opacity: 0; transition: opacity .2s; }
+        .hthint.show { opacity: 1; }
         .power-btn:hover { background: rgba(8,8,14,.45); }
         .power-btn:active { transform: scale(.92); }
         .power-btn.on { color: #FF9D79; border-color: rgba(255,157,121,.45); background: rgba(255,157,121,.10); }
@@ -291,6 +299,7 @@ class AirFryerCard extends HTMLElement {
       </style>
 
       <ha-card>
+        <div class="hthint">Κράτα πατημένο το κουμπί ⏻</div>
         <div class="container card">
 
           <div class="header">
@@ -363,9 +372,31 @@ class AirFryerCard extends HTMLElement {
     set("--af-play", cfg.color_play, AF_DEFAULTS.color_play);
   }
 
+  // hold_toggle (optional): a plain tap on power never switches; holding ~hold_ms does (safety)
+  _holdBind(btn, fn) {
+    btn.addEventListener("pointerdown", () => {
+      this._held = false;
+      if (!this._config.hold_toggle) return;
+      const ms = Math.max(300, Number(this._config.hold_ms) || 900);
+      btn.style.setProperty("--hms", ms + "ms");
+      btn.classList.add("charging");
+      this._holdTimer = setTimeout(() => { this._held = true; btn.classList.remove("charging"); fn(); }, ms);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((e) => btn.addEventListener(e, () => { clearTimeout(this._holdTimer); btn.classList.remove("charging"); }));
+    btn.addEventListener("contextmenu", (e) => { if (this._config.hold_toggle) e.preventDefault(); });
+    btn.addEventListener("click", (ev) => {
+      if (!this._config.hold_toggle) return fn();
+      ev.stopPropagation();
+      if (this._held) return;
+      const h = this.shadowRoot.querySelector(".hthint");
+      if (!h) return;
+      h.classList.add("show"); clearTimeout(this._hintT); this._hintT = setTimeout(() => h.classList.remove("show"), 1600);
+    });
+  }
+
   _bindEvents() {
     const root = this.shadowRoot;
-    root.querySelector(".power-btn").addEventListener("click", () => this._toggleEntity(this._config.entity_power));
+    this._holdBind(root.querySelector(".power-btn"), () => this._toggleEntity(this._config.entity_power));
     root.querySelector(".play-btn").addEventListener("click", () => this._toggleEntity(this._config.entity_play));
     root.querySelector(".title-wrap").addEventListener("click", () =>
       this._moreInfo(this._config.entity_status || this._config.entity_power));
@@ -620,6 +651,7 @@ const AF_LABELS = {
   time_min: "Χρόνος ελάχιστος", time_max: "Χρόνος μέγιστος", time_step: "Χρόνος βήμα",
   color_off: "Κατάσταση: σβηστή", color_on_pause: "Κατάσταση: σε παύση", color_on_play: "Κατάσταση: μαγειρεύει",
   color_program: "Ενεργό πρόγραμμα", color_slider: "Μπάρες", color_play: "Κουμπί play",
+  hold_toggle: "Άναμμα/σβήσιμο μόνο με κράτημα (ασφάλεια)", hold_ms: "Διάρκεια κρατήματος (ms)",
 };
 
 const afEntity = (name, domains) => ({ name, selector: { entity: { filter: { domain: domains } } } });
@@ -627,6 +659,7 @@ const afNumber = (name, max) => ({ name, selector: { number: { min: 0, max, mode
 
 const AF_SCHEMA = [
   { name: "title", selector: { text: {} } },
+  { type: "grid", name: "", schema: [{ name: "hold_toggle", selector: { boolean: {} } }, { name: "hold_ms", selector: { number: { min: 300, max: 5000, step: 100, mode: "box" } } }] },
   {
     type: "expandable", title: "Οντότητες", icon: "mdi:air-fryer", expanded: true,
     schema: [
